@@ -1,0 +1,26 @@
+name = "safechat-auth-proxy"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+
+# Local-dev values. In production set the secrets with `wrangler secret put`
+# and override vars per-environment; D1 database_id comes from `wrangler d1 create`.
+[vars]
+HOMESERVER_URL = "http://127.0.0.1:8008"
+HOMESERVER_NAME = "localhost"
+MATRIX_REGISTRATION_TOKEN = "safechat-local-dev-registration-token"
+MATRIX_PASSWORD_PEPPER = "safechat-local-dev-pepper-change-me"
+AUTH_JWT_SECRET = "safechat-local-dev-jwt-secret-change-me"
+LIVEKIT_URL = "ws://localhost:7880"
+LIVEKIT_API_KEY = "devkey"
+LIVEKIT_API_SECRET = "secret"
+# DEV_MODE=true: OTP codes are returned in the API response + logged (no SMS).
+# In prod: set to "false" and wire a Twilio sender in src/otp.ts.
+DEV_MODE = "true"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "safechat-auth"
+# Placeholder for local dev (miniflare uses a local sqlite file).
+# For deploy: run `wrangler d1 create safechat-auth` and paste the real id here.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"

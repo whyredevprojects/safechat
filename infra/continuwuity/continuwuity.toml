@@ -1,0 +1,27 @@
+# SafeChat local-dev homeserver config.
+# Reference: https://continuwuity.org/reference/config
+
+[global]
+server_name = "localhost"
+database_path = "/var/lib/continuwuity"
+address = ["0.0.0.0"]
+port = 8008
+
+# E2EE allowed (client skeleton currently sends unencrypted; rooms can opt in later).
+allow_encryption = true
+
+# Registration is gated by a token that only the auth-proxy knows.
+# All real signups flow through the proxy (phone OTP -> provision).
+allow_registration = true
+registration_token = "safechat-local-dev-registration-token"
+
+# Walled garden: no federation until the community-server phase.
+allow_federation = false
+
+# WhatsApp-style discovery lockdown:
+# no browsable group directory, no anonymous spidering.
+# Discovery is ONLY (A) shared group membership or (B) phone lookup via the proxy.
+lockdown_public_room_directory = true
+allow_public_room_directory_over_federation = false
+
+allow_check_for_updates = false

@@ -1,0 +1,14 @@
+{
+  "name": "safechat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SafeChat monorepo — privacy-first WhatsApp-style messenger (Matrix + Cloudflare Workers + Flutter)",
+  "scripts": {
+    "dev": "powershell -ExecutionPolicy Bypass -File scripts/dev.ps1",
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "infra:reset": "docker compose -f infra/docker-compose.yml down -v",
+    "proxy:dev": "npm --prefix apps/auth-proxy run dev",
+    "proxy:migrate": "npm --prefix apps/auth-proxy run migrate:local"
+  }
+}

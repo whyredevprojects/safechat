@@ -1,0 +1,16 @@
+# Node / Workers
+node_modules/
+.wrangler/
+.dev.vars
+dist/
+
+# Flutter
+apps/client/build/
+apps/client/.dart_tool/
+apps/client/.flutter-plugins*
+apps/client/.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db

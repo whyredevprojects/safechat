@@ -1,0 +1,167 @@
+import { Hono, MiddlewareHandler } from "hono";
+import { cors } from "hono/cors";
+import { Env, SessionClaims } from "./env";
+import { sha256Hex, signJwt, verifyJwt } from "./crypto";
+import { provisionMatrixUser } from "./matrix";
+import { livekitToken } from "./livekit";
+
+type Variables = { session: SessionClaims };
+const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+app.use("*", cors());
+
+app.get("/health", (c) => c.json({ ok: true, service: "safechat-auth-proxy" }));
+
+// ---------- helpers ----------
+
+/** Very forgiving E.164 normalization for dev. Replace with libphonenumber in prod. */
+function normalizePhone(raw: string): string | null {
+  const digits = raw.replace(/[^\d]/g, "");
+  if (digits.length < 8 || digits.length > 15) return null;
+  return `+${digits}`;
+}
+
+const OTP_TTL_MS = 5 * 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+
+// ---------- auth ----------
+
+app.post("/auth/request-otp", async (c) => {
+  const { phone } = await c.req.json<{ phone?: string }>().catch(() => ({}) as { phone?: string });
+  const e164 = phone ? normalizePhone(phone) : null;
+  if (!e164) return c.json({ error: "invalid_phone" }, 400);
+
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  await c.env.DB.prepare(
+    `INSERT INTO otp_codes (phone_e164, code, expires_at, attempts) VALUES (?, ?, ?, 0)
+     ON CONFLICT(phone_e164) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at, attempts = 0`,
+  )
+    .bind(e164, code, Date.now() + OTP_TTL_MS)
+    .run();
+
+  // Dev: log + return the code. Prod: send via Twilio and DO NOT return it.
+  console.log(`[OTP] ${e164} -> ${code}`);
+  const dev = c.env.DEV_MODE === "true";
+  return c.json({ ok: true, ...(dev ? { dev_code: code } : {}) });
+});
+
+app.post("/auth/verify-otp", async (c) => {
+  const body = await c.req
+    .json<{ phone?: string; code?: string; displayName?: string }>()
+    .catch(() => ({}) as { phone?: string; code?: string; displayName?: string });
+  const e164 = body.phone ? normalizePhone(body.phone) : null;
+  if (!e164 || !body.code) return c.json({ error: "invalid_request" }, 400);
+
+  const row = await c.env.DB.prepare(`SELECT code, expires_at, attempts FROM otp_codes WHERE phone_e164 = ?`)
+    .bind(e164)
+    .first<{ code: string; expires_at: number; attempts: number }>();
+
+  if (!row || row.expires_at < Date.now()) return c.json({ error: "otp_expired" }, 400);
+  if (row.attempts >= MAX_OTP_ATTEMPTS) return c.json({ error: "too_many_attempts" }, 429);
+  if (row.code !== body.code) {
+    await c.env.DB.prepare(`UPDATE otp_codes SET attempts = attempts + 1 WHERE phone_e164 = ?`).bind(e164).run();
+    return c.json({ error: "wrong_code" }, 400);
+  }
+  await c.env.DB.prepare(`DELETE FROM otp_codes WHERE phone_e164 = ?`).bind(e164).run();
+
+  // Provision (or log into) the Matrix account behind the scenes.
+  const creds = await provisionMatrixUser(c.env, e164, body.displayName);
+
+  const phoneHash = await sha256Hex(e164);
+  await c.env.DB.prepare(
+    `INSERT INTO users (phone_hash, phone_e164, matrix_user_id, display_name, created_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(phone_hash) DO UPDATE SET
+       display_name = COALESCE(excluded.display_name, users.display_name)`,
+  )
+    .bind(phoneHash, e164, creds.userId, body.displayName ?? null, Date.now())
+    .run();
+
+  const session: SessionClaims = {
+    sub: phoneHash,
+    mxid: creds.userId,
+    exp: Math.floor(Date.now() / 1000) + 30 * 24 * 3600,
+  };
+  const token = await signJwt(session, c.env.AUTH_JWT_SECRET);
+
+  return c.json({
+    token,
+    phone: e164,
+    matrixUserId: creds.userId,
+    matrixAccessToken: creds.accessToken,
+    matrixDeviceId: creds.deviceId,
+    homeserverUrl: c.env.HOMESERVER_URL,
+    homeserverName: c.env.HOMESERVER_NAME,
+    livekitUrl: c.env.LIVEKIT_URL,
+  });
+});
+
+// ---------- authenticated routes ----------
+
+const sessionAuth: MiddlewareHandler<{ Bindings: Env; Variables: Variables }> = async (c, next) => {
+  const header = c.req.header("Authorization") ?? "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+  const claims = token ? await verifyJwt<SessionClaims>(token, c.env.AUTH_JWT_SECRET) : null;
+  if (!claims) return c.json({ error: "unauthorized" }, 401);
+  c.set("session", claims);
+  await next();
+};
+
+app.use("/auth/me", sessionAuth);
+app.use("/discovery/*", sessionAuth);
+app.use("/calls/*", sessionAuth);
+
+app.get("/auth/me", async (c) => {
+  const s = c.get("session");
+  const row = await c.env.DB.prepare(
+    `SELECT phone_e164, matrix_user_id, display_name, created_at FROM users WHERE phone_hash = ?`,
+  )
+    .bind(s.sub)
+    .first();
+  if (!row) return c.json({ error: "not_found" }, 404);
+  return c.json(row);
+});
+
+/**
+ * The ONLY contact-discovery path (WhatsApp-style "who in my address book is on the app").
+ * Accepts sha256 hashes of E.164 numbers; returns only registered matches.
+ * No endpoint anywhere lists users or searches by name.
+ */
+app.post("/discovery/contacts", async (c) => {
+  const { hashes } = await c.req
+    .json<{ hashes?: string[] }>()
+    .catch(() => ({}) as { hashes?: string[] });
+  if (!Array.isArray(hashes) || hashes.length === 0) return c.json({ matches: [] });
+  if (hashes.length > 500) return c.json({ error: "too_many" }, 400);
+
+  const clean = hashes.filter((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h));
+  if (clean.length === 0) return c.json({ matches: [] });
+
+  const placeholders = clean.map(() => "?").join(",");
+  const { results } = await c.env.DB.prepare(
+    `SELECT phone_hash, matrix_user_id, display_name FROM users WHERE phone_hash IN (${placeholders})`,
+  )
+    .bind(...clean)
+    .all<{ phone_hash: string; matrix_user_id: string; display_name: string | null }>();
+
+  return c.json({
+    matches: (results ?? []).map((r) => ({
+      hash: r.phone_hash,
+      matrixUserId: r.matrix_user_id,
+      displayName: r.display_name,
+    })),
+  });
+});
+
+/** Mint a LiveKit token for a call scoped to a Matrix room. */
+app.post("/calls/token", async (c) => {
+  const s = c.get("session");
+  const { roomId } = await c.req.json<{ roomId?: string }>().catch(() => ({}) as { roomId?: string });
+  if (!roomId) return c.json({ error: "missing_room" }, 400);
+
+  const callRoom = `call-${await sha256Hex(roomId)}`.slice(0, 40);
+  const token = await livekitToken(c.env, s.mxid, callRoom);
+  return c.json({ url: c.env.LIVEKIT_URL, room: callRoom, token });
+});
+
+export default app;

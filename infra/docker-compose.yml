@@ -1,0 +1,29 @@
+services:
+  homeserver:
+    # Continuwuity — lightweight Matrix homeserver (Rust, single binary, RocksDB).
+    image: forgejo.ellis.link/continuwuation/continuwuity:latest
+    container_name: safechat-homeserver
+    restart: unless-stopped
+    ports:
+      - "8008:8008" # Matrix client-server API (HTTP; TLS terminates at a reverse proxy in prod)
+    volumes:
+      - ./continuwuity/continuwuity.toml:/etc/continuwuity.toml:ro
+      - homeserver_data:/var/lib/continuwuity
+    environment:
+      CONTINUWUITY_CONFIG: /etc/continuwuity.toml
+
+  livekit:
+    # SFU for voice/video calls. Dev mode keys — never use in prod.
+    image: livekit/livekit-server:latest
+    container_name: safechat-livekit
+    restart: unless-stopped
+    command: --config /etc/livekit.yaml
+    ports:
+      - "7880:7880"     # WebSocket signaling
+      - "7881:7881"     # TCP fallback
+      - "7882:7882/udp" # RTC media
+    volumes:
+      - ./livekit/livekit.yaml:/etc/livekit.yaml:ro
+
+volumes:
+  homeserver_data:
