@@ -5,6 +5,7 @@ import 'package:matrix/matrix.dart' hide Contact;
 
 import '../api/proxy_api.dart';
 import '../models.dart';
+import '../security.dart';
 import '../session.dart';
 
 /// App-wide state on top of the matrix SDK client: room list change
@@ -23,6 +24,15 @@ class ChatStore extends ChangeNotifier {
   int lastHangupTs = 0;
 
   String? syncError;
+
+  /// E2EE identity state. [newRecoveryKey] is set exactly once right after a
+  /// fresh account's crypto bootstrap — the UI must show it and call
+  /// [ackRecoveryKey]. [needsKeyRestore] means this is a new device for an
+  /// existing account and old history stays locked until the user enters
+  /// their recovery key.
+  String? newRecoveryKey;
+  bool needsKeyRestore = false;
+  bool _securityChecked = false;
 
   StreamSubscription<SyncUpdate>? _syncSub;
   StreamSubscription<SyncStatusUpdate>? _statusSub;
@@ -58,6 +68,12 @@ class ChatStore extends ChangeNotifier {
       for (final roomId in invites.keys) {
         client.joinRoom(roomId).catchError((_) => '');
       }
+    }
+
+    // Once the first sync has landed we know the account's crypto state.
+    if (!_securityChecked && initialSyncDone) {
+      _securityChecked = true;
+      unawaited(_checkSecurity());
     }
 
     // Call ring signaling.
@@ -98,6 +114,49 @@ class ChatStore extends ChangeNotifier {
       return room.unsafeGetUserFromMemoryOrFallback(userId).calcDisplayname();
     }
     return userId.startsWith('@') ? userId.substring(1).split(':').first : userId;
+  }
+
+  Future<void> _checkSecurity() async {
+    final enc = client.encryption;
+    if (enc == null) return;
+    try {
+      if (!enc.crossSigning.enabled) {
+        // Fresh account: stand up SSSS + cross-signing + online key backup.
+        final key = await bootstrapCryptoIdentity(client);
+        if (key != null) {
+          await SessionStore.saveRecoveryKey(myUserId, key);
+          newRecoveryKey = key;
+        }
+      } else if (client.isUnknownSession) {
+        // Existing account, brand-new device. Try the locally stashed key
+        // first (same-machine relogin); otherwise ask the user.
+        final saved = await SessionStore.loadRecoveryKey(myUserId);
+        if (saved != null) {
+          try {
+            await unlockWithRecoveryKey(client, saved);
+            notifyListeners();
+            return;
+          } catch (_) {}
+        }
+        needsKeyRestore = true;
+      }
+    } catch (e) {
+      debugPrint('E2EE security check failed: $e');
+    }
+    notifyListeners();
+  }
+
+  /// User-entered recovery key from the restore banner.
+  Future<void> restoreKeys(String key) async {
+    await unlockWithRecoveryKey(client, key);
+    await SessionStore.saveRecoveryKey(myUserId, key.trim());
+    needsKeyRestore = false;
+    notifyListeners();
+  }
+
+  void ackRecoveryKey() {
+    newRecoveryKey = null;
+    notifyListeners();
   }
 
   /// Ring signaling: 'invite' starts ringing on the other side, 'hangup'

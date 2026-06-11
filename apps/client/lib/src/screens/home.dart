@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:matrix/matrix.dart';
 import 'package:provider/provider.dart';
@@ -19,6 +20,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   ChatStore? _store;
   bool _callDialogOpen = false;
+  bool _recoveryDialogOpen = false;
+  bool _restoreDialogOpen = false;
 
   @override
   void didChangeDependencies() {
@@ -38,8 +41,63 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _onStoreChanged() {
     final store = _store;
-    final call = store?.incomingCall;
-    if (store == null || call == null || _callDialogOpen || !mounted) return;
+    if (store == null || !mounted) return;
+
+    // One-time "save your recovery key" moment after a fresh account's
+    // crypto bootstrap.
+    final recoveryKey = store.newRecoveryKey;
+    if (recoveryKey != null && !_recoveryDialogOpen) {
+      _recoveryDialogOpen = true;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogCtx) => AlertDialog(
+          icon: const Icon(Icons.key, color: Color(0xFF128C7E), size: 40),
+          title: const Text('Your recovery key'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'This key restores your encrypted chat history if you ever '
+                'log in on a new device. Save it somewhere safe — it is '
+                'shown only once.',
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: SelectableText(
+                  recoveryKey,
+                  style: const TextStyle(fontFamily: 'monospace'),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton.icon(
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy'),
+              onPressed: () =>
+                  Clipboard.setData(ClipboardData(text: recoveryKey)),
+            ),
+            FilledButton(
+              onPressed: () {
+                store.ackRecoveryKey();
+                Navigator.pop(dialogCtx);
+              },
+              child: const Text('I saved it'),
+            ),
+          ],
+        ),
+      ).then((_) => _recoveryDialogOpen = false);
+      return;
+    }
+
+    final call = store.incomingCall;
+    if (call == null || _callDialogOpen) return;
     _callDialogOpen = true;
     final callerName =
         store.nameFor(call.from, room: store.client.getRoomById(call.roomId));
@@ -80,6 +138,65 @@ class _HomeScreenState extends State<HomeScreen> {
     ).then((_) => _callDialogOpen = false);
   }
 
+  void _showRestoreDialog(ChatStore store) {
+    if (_restoreDialogOpen) return;
+    _restoreDialogOpen = true;
+    final keyCtrl = TextEditingController();
+    String? error;
+    bool busy = false;
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: const Text('Restore encrypted history'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Enter the recovery key you saved when you first '
+                  'set up SafeChat.'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: keyCtrl,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Recovery key',
+                  border: const OutlineInputBorder(),
+                  errorText: error,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: busy ? null : () => Navigator.pop(dialogCtx),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        busy = true;
+                        error = null;
+                      });
+                      try {
+                        await store.restoreKeys(keyCtrl.text);
+                        if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                      } catch (e) {
+                        setDialogState(() {
+                          busy = false;
+                          error = 'Invalid key: $e';
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Unlocking…' : 'Unlock'),
+            ),
+          ],
+        ),
+      ),
+    ).then((_) => _restoreDialogOpen = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ChatStore>();
@@ -113,6 +230,20 @@ class _HomeScreenState extends State<HomeScreen> {
               content: Text('Connection problem — retrying…',
                   style: TextStyle(color: Colors.red.shade900)),
               actions: const [SizedBox.shrink()],
+            ),
+          if (store.needsKeyRestore)
+            MaterialBanner(
+              backgroundColor: Colors.amber.shade50,
+              leading: const Icon(Icons.lock_clock, color: Colors.amber),
+              content: const Text(
+                  'New device: enter your recovery key to unlock your '
+                  'encrypted chat history.'),
+              actions: [
+                TextButton(
+                  onPressed: () => _showRestoreDialog(store),
+                  child: const Text('Restore'),
+                ),
+              ],
             ),
           Expanded(
             child: !store.initialSyncDone

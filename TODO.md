@@ -47,16 +47,22 @@ Stripe provider + webhooks when actually charging (see DEFERRED.md).
   normalizer is digits-only and trusts the caller's country code formatting.
   Mismatched normalization between two clients = discovery silently misses.
 
-## 3. E2EE residuals (SDK migration is DONE — these are what's left)
+## 3. E2EE residuals (SDK migration + key backup are DONE — what's left)
 
-The client now runs on the `matrix` Dart SDK with vodozemac; DMs and groups are
-Megolm-encrypted. Remaining:
-- **Cross-signing + key backup bootstrap** — without it, a brand-new device
-  can't decrypt old history (live messages work). The SDK exposes
-  `client.encryption.bootstrap`; needs a small recovery-key UX (show once,
-  confirm saved), WhatsApp-PIN-equivalent moment.
+The client runs on the `matrix` Dart SDK with vodozemac; DMs/groups are
+Megolm-encrypted, and cross-signing + SSSS + online key backup are
+bootstrapped automatically on fresh accounts (`lib/src/security.dart`):
+recovery key shown once at first login, "Restore" banner on new devices,
+silent same-machine restore via the locally stashed key. Remaining:
+- **Recovery key belongs in platform secure storage** (currently
+  shared_preferences, dev-grade — same item as the session token).
 - **Device verification UX** — decide policy: silently trust own-account
-  devices (WhatsApp-ish) vs. surface verification (Signal-ish).
+  devices (WhatsApp-ish) vs. surface verification (Signal-ish). Self-signing
+  of restored devices is attempted best-effort today.
+- The headless bootstrap deliberately stalls (60s timeout → null) rather than
+  wipe, on weird states (existing SSSS without cross-signing,
+  `openExistingSsss`). If a user ever hits that, they need a real interactive
+  flow — FluffyChat's bootstrap dialog is the reference.
 - If a build ever fails on vodozemac's native step: it ships precompiled
   binaries via cargokit; a cargo/Rust error means the prebuilt fetch failed —
   install the Rust toolchain or pin flutter_vodozemac.

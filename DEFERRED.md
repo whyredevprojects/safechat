@@ -14,11 +14,15 @@ DMs (`startDirectChat`) and groups (`createGroupChat`) are created with
 handling all come from the SDK now; `ChatStore` shrank to a thin layer (room
 list notifications, contacts, call signaling, discovery).
 
-**Residuals (see TODO.md):** cross-signing + key backup bootstrap (new devices
-can't decrypt old history until this lands — live E2EE works), device
-verification UX policy, recovery-key UX. The 7.2.x SDK predates the newer
-`initCryptoIdentity` convenience API — use `client.encryption.bootstrap` or
-bump the SDK when it stabilizes.
+**Cross-signing + online key backup: ✅ done** (`lib/src/security.dart`) — a
+headless driver for the SDK's Bootstrap state machine runs on fresh accounts
+after first sync; the recovery key is shown once (Home dialog) and stashed in
+prefs for same-machine restores; new devices get a "Restore encrypted history"
+banner that unlocks SSSS + key backup from the pasted key.
+
+**Residuals (see TODO.md):** recovery key → secure storage, device
+verification UX policy, interactive bootstrap flow for edge states the
+headless driver deliberately stalls on.
 
 ## Discovery rate-limiting
 

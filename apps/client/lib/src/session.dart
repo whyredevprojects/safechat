@@ -83,6 +83,19 @@ class SessionStore {
     await prefs.remove(_contactsKey);
   }
 
+  /// Dev convenience: stash the E2EE recovery key locally so a re-login on
+  /// the SAME machine restores silently. A real release should keep this in
+  /// platform secure storage (and arguably not at all).
+  static Future<void> saveRecoveryKey(String userId, String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('safechat.recovery.$userId', key);
+  }
+
+  static Future<String?> loadRecoveryKey(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('safechat.recovery.$userId');
+  }
+
   /// Local "address book" cache: people discovered via phone lookup.
   static Future<List<Contact>> loadContacts() async {
     final prefs = await SharedPreferences.getInstance();
