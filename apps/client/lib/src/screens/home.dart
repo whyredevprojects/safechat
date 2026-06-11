@@ -138,6 +138,44 @@ class _HomeScreenState extends State<HomeScreen> {
     ).then((_) => _callDialogOpen = false);
   }
 
+  void _showCouponDialog(ChatStore store) {
+    final codeCtrl = TextEditingController();
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Enter coupon code'),
+        content: TextField(
+          controller: codeCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Coupon code',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              try {
+                await store.proxy.redeemCoupon(codeCtrl.text);
+                if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                messenger.showSnackBar(const SnackBar(
+                    content: Text('Coupon accepted — SafeChat is free for you!')));
+              } catch (e) {
+                messenger.showSnackBar(SnackBar(content: Text('$e')));
+              }
+            },
+            child: const Text('Redeem'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showRestoreDialog(ChatStore store) {
     if (_restoreDialogOpen) return;
     _restoreDialogOpen = true;
@@ -210,6 +248,7 @@ class _HomeScreenState extends State<HomeScreen> {
           PopupMenuButton<String>(
             onSelected: (v) async {
               if (v == 'logout') await widget.onLogout();
+              if (v == 'coupon') _showCouponDialog(store);
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -217,6 +256,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Text(store.session.phone,
                     style: const TextStyle(fontSize: 12)),
               ),
+              const PopupMenuItem(
+                  value: 'coupon', child: Text('Enter coupon code')),
               const PopupMenuItem(value: 'logout', child: Text('Log out')),
             ],
           ),

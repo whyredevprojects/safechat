@@ -1,43 +1,22 @@
 # TODO — near-term, before real users touch this
 
-## 1. Subscription-gate middleware (the billing seam)
+## 1. Billing — ✅ implemented (src/billing.ts, migration 0002); residuals
 
-**What's missing:** the design guide (Prompt 4) calls for a subscription check on
-`/calls/token` and `/discovery/contacts`. Right now those routes require a valid
-session JWT but treat every verified phone as entitled — there is no billing seam
-at all.
-
-**The design to implement** (deliberately an adapter, so wiring Stripe later
-changes one file and zero routes):
-
-```ts
-// apps/auth-proxy/src/billing.ts
-interface BillingProvider {
-  isActive(phoneHash: string): Promise<boolean>;
-}
-class DevBilling implements BillingProvider {        // BILLING_DISABLED=true
-  isActive() { return Promise.resolve(true); }
-}
-class StripeBilling implements BillingProvider {     // later
-  // look up stripe_customer on the users row -> subscription status,
-  // cache result in the session JWT or D1 with a short TTL so you're not
-  // hitting Stripe per request.
-}
-```
-
-A `subscriptionGate` middleware runs *after* `sessionAuth`, picks the provider
-off env, and 402s when inactive. The `users.stripe_customer` column already
-exists in the D1 schema, so no migration needed for the Stripe step — only the
-webhook handler (`checkout.session.completed`, `customer.subscription.deleted`)
-which writes the customer id / status.
-
-**Order of work:** middleware + DevBilling now (an hour, makes the seam real) →
-Stripe provider + webhooks when actually charging (see DEFERRED.md).
+Subscription gate (402) on `/discovery` + `/calls`, coupon redemption
+(`COUPON_CODES` secret → plan `comp`, app menu has the dialog), Stripe
+Checkout + signature-verified webhooks mirroring status to D1. All
+live-tested except the actual Stripe round-trip. Remaining:
+- **Real Stripe account**: create a product/price, set
+  `STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET` secrets,
+  point a webhook at `POST /billing/webhook`, run one test-mode checkout.
+- **Client paywall UX**: a 402 currently surfaces as a friendly error string;
+  there's no "Subscribe" button calling `/billing/checkout` and opening the
+  URL (url_launcher). Fine while everyone's on coupons.
+- `customer.subscription.updated` matching relies on `stripe_customer` being
+  set by the checkout webhook first — true for Checkout-created subs.
 
 ## 2. Quick hardening (cheap, do soon)
 
-- **Discovery rate-limiting** — see DEFERRED.md for the design; the endpoint is
-  enumerable by construction, auth-gating alone isn't enough for prod.
 - **Android mic runtime permission** — calls work on Windows desktop today;
   Android needs a `permission_handler` request before `room.connect()`
   (manifest entries are already in place).

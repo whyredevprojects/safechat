@@ -5,6 +5,13 @@ import { sha256Hex, signJwt, verifyJwt } from "./crypto";
 import { provisionMatrixUser } from "./matrix";
 import { livekitToken } from "./livekit";
 import { smsSenderFor } from "./sms";
+import {
+  applyStripeEvent,
+  billingStatusFor,
+  createCheckoutSession,
+  isValidCoupon,
+  verifyStripeSignature,
+} from "./billing";
 
 type Variables = { session: SessionClaims };
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -128,9 +135,24 @@ const sessionAuth: MiddlewareHandler<{ Bindings: Env; Variables: Variables }> = 
   await next();
 };
 
+/** 402s unless the user is dev-mode, comped (coupon), or actively subscribed. */
+const subscriptionGate: MiddlewareHandler<{ Bindings: Env; Variables: Variables }> = async (
+  c,
+  next,
+) => {
+  const status = await billingStatusFor(c.env, c.get("session").sub);
+  if (!status.active) return c.json({ error: "subscription_required" }, 402);
+  await next();
+};
+
 app.use("/auth/me", sessionAuth);
-app.use("/discovery/*", sessionAuth);
-app.use("/calls/*", sessionAuth);
+app.use("/billing/status", sessionAuth);
+app.use("/billing/redeem", sessionAuth);
+app.use("/billing/checkout", sessionAuth);
+// The paid surface: discovery and calls. Messaging itself is gated at
+// signup (you can't get an account without OTP), not per-message.
+app.use("/discovery/*", sessionAuth, subscriptionGate);
+app.use("/calls/*", sessionAuth, subscriptionGate);
 
 app.get("/auth/me", async (c) => {
   const s = c.get("session");
@@ -142,6 +164,44 @@ app.get("/auth/me", async (c) => {
   if (!row) return c.json({ error: "not_found" }, 404);
   return c.json(row);
 });
+
+// ---------- billing ----------
+
+app.get("/billing/status", async (c) => {
+  return c.json(await billingStatusFor(c.env, c.get("session").sub));
+});
+
+/** Redeem a coupon code (COUPON_CODES secret) for a free ("comp") account. */
+app.post("/billing/redeem", async (c) => {
+  const { code } = await c.req.json<{ code?: string }>().catch(() => ({}) as { code?: string });
+  if (!code || !isValidCoupon(c.env, code)) return c.json({ error: "invalid_coupon" }, 400);
+  await c.env.DB.prepare(`UPDATE users SET plan = 'comp' WHERE phone_hash = ?`)
+    .bind(c.get("session").sub)
+    .run();
+  return c.json({ active: true, plan: "comp" });
+});
+
+/** Start a Stripe Checkout subscription; client opens the returned URL. */
+app.post("/billing/checkout", async (c) => {
+  try {
+    const url = await createCheckoutSession(c.env, c.get("session").sub);
+    return c.json({ url });
+  } catch (e) {
+    console.error(`checkout failed: ${e}`);
+    return c.json({ error: "checkout_unavailable" }, 503);
+  }
+});
+
+/** Stripe webhook (signature-verified, NOT session-authed). */
+app.post("/billing/webhook", async (c) => {
+  const payload = await c.req.text();
+  const ok = await verifyStripeSignature(c.env, payload, c.req.header("Stripe-Signature"));
+  if (!ok) return c.json({ error: "bad_signature" }, 400);
+  await applyStripeEvent(c.env, JSON.parse(payload));
+  return c.json({ received: true });
+});
+
+// ---------- discovery ----------
 
 /**
  * The ONLY contact-discovery path (WhatsApp-style "who in my address book is on the app").
@@ -157,6 +217,27 @@ app.post("/discovery/contacts", async (c) => {
 
   const clean = hashes.filter((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h));
   if (clean.length === 0) return c.json({ matches: [] });
+
+  // Daily per-user budget: phone-hash discovery is enumerable by construction,
+  // so cap how much of the number space one account can probe.
+  const limit = Number(c.env.DISCOVERY_DAILY_LIMIT ?? "2000");
+  const day = new Date().toISOString().slice(0, 10);
+  const me = c.get("session").sub;
+  const used =
+    (
+      await c.env.DB.prepare(
+        `SELECT hashes_used FROM discovery_usage WHERE phone_hash = ? AND day = ?`,
+      )
+        .bind(me, day)
+        .first<{ hashes_used: number }>()
+    )?.hashes_used ?? 0;
+  if (used + clean.length > limit) return c.json({ error: "rate_limited" }, 429);
+  await c.env.DB.prepare(
+    `INSERT INTO discovery_usage (phone_hash, day, hashes_used) VALUES (?, ?, ?)
+     ON CONFLICT(phone_hash, day) DO UPDATE SET hashes_used = hashes_used + excluded.hashes_used`,
+  )
+    .bind(me, day, clean.length)
+    .run();
 
   const placeholders = clean.map(() => "?").join(",");
   const { results } = await c.env.DB.prepare(

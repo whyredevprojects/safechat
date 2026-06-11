@@ -39,7 +39,20 @@ if (-not $r1.body.session) { Write-Error "Unexpected register response ($($r1.st
 
 $body['auth'] = @{ type = 'm.login.registration_token'; token = $bootstrapToken; session = $r1.body.session }
 $r2 = Invoke-JsonPost $register $body
-if ($r2.status -ne 200) { Write-Error "Bootstrap registration failed ($($r2.status)): $($r2.body | ConvertTo-Json -Compress)"; exit 1 }
+if ($r2.status -ne 200) {
+  # The one-time token may already be consumed (container restarted, old logs).
+  # If the admin account logs in, the homeserver is already bootstrapped.
+  $login = Invoke-JsonPost 'http://localhost:8008/_matrix/client/v3/login' @{
+    type = 'm.login.password'
+    identifier = @{ type = 'm.id.user'; user = 'safechat-admin' }
+    password = 'safechat-admin-localdev'
+  }
+  if ($login.status -eq 200) {
+    Write-Output "Already bootstrapped (admin account exists). Nothing to do."
+    exit 0
+  }
+  Write-Error "Bootstrap registration failed ($($r2.status)): $($r2.body | ConvertTo-Json -Compress)"; exit 1
+}
 
 Write-Output "Bootstrapped first user: $($r2.body.user_id)"
 Write-Output "The configured registration_token is now active for the auth-proxy."

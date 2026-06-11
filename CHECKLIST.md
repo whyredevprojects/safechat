@@ -23,10 +23,11 @@
 
 ## V1 — before first real users (mostly TODO.md)
 
-- ❌ **Subscription gate middleware** — billing seam (`BillingProvider` adapter, `BILLING_DISABLED` locally); designed in TODO.md, not implemented; routes currently auth-only
-- ❌ **Stripe billing** — adapter + webhooks; `stripe_customer` column already in schema
+- ✅ **Subscription gate middleware** — `/discovery` + `/calls` 402 unless dev-mode, comped, or subscribed; live-tested
+- ✅ **Coupon codes** — `COUPON_CODES` secret (comma-separated); redeem via app menu → plan `comp` (free); live-tested
+- 🟡 **Stripe billing** — Checkout session + signature-verified webhooks mirroring status to D1; code-complete, needs a real Stripe account (price id + webhook secret) to fire end-to-end
 - 🟡 **Twilio SMS OTP** — integrated (Messages API, server-side, 60s resend throttle, friendly client errors); flip `DEV_MODE=false` + add your Twilio creds (`.dev.vars` locally / `wrangler secret put` in prod). Not yet fired against a real Twilio account
-- ❌ **Discovery rate-limiting** — endpoint is enumerable; auth-gated + 500/req cap only
+- ✅ **Discovery rate-limiting** — per-user daily hash budget (default 2000/day, `DISCOVERY_DAILY_LIMIT`) on top of auth + subscription + 500/req cap; live-tested
 - 🟡 **Secure storage** — session token + recovery key in `shared_preferences`; should be platform secure storage
 - 🟡 **Calls on Android** — manifest permissions in place; runtime mic-permission prompt missing (Windows works)
 - 🟡 **Phone normalization** — digits-only E.164; needs libphonenumber or discovery silently misses on formatting

@@ -17,6 +17,11 @@ class ProxyApiException implements Exception {
     'otp_expired': 'That code expired — request a new one.',
     'too_many_attempts': 'Too many attempts — request a new code.',
     'invalid_phone': "That doesn't look like a valid phone number.",
+    'subscription_required':
+        'SafeChat needs an active subscription (or a coupon code — menu → '
+            'Enter coupon code).',
+    'invalid_coupon': "That coupon code isn't valid.",
+    'rate_limited': 'Daily contact-lookup limit reached — try again tomorrow.',
   };
 
   @override
@@ -83,4 +88,7 @@ class ProxyApi {
 
   Future<Map<String, dynamic>> callToken(String roomId) =>
       _post('/calls/token', {'roomId': roomId});
+
+  Future<Map<String, dynamic>> redeemCoupon(String code) =>
+      _post('/billing/redeem', {'code': code});
 }

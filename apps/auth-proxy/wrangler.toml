@@ -21,6 +21,16 @@ LIVEKIT_API_SECRET = "secret"
 # For local testing with real SMS, put the same three lines in a .dev.vars
 # file (gitignored) next to this wrangler.toml, plus DEV_MODE="false".
 DEV_MODE = "true"
+# BILLING_DISABLED=true: everyone is treated as subscribed (local dev).
+# BILLING_DISABLED=false: /discovery and /calls require an active plan —
+# either a redeemed coupon (plan='comp') or a Stripe subscription.
+# Secrets for prod (wrangler secret put ... / .dev.vars locally):
+#   COUPON_CODES            comma-separated codes you hand out for free signup
+#   STRIPE_SECRET_KEY       sk_live_... / sk_test_...
+#   STRIPE_PRICE_ID         price_... (your $1/mo or $10/yr price)
+#   STRIPE_WEBHOOK_SECRET   whsec_... (point the webhook at POST /billing/webhook)
+BILLING_DISABLED = "true"
+DISCOVERY_DAILY_LIMIT = "2000"
 
 [[d1_databases]]
 binding = "DB"
