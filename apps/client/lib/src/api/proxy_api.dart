@@ -9,8 +9,18 @@ class ProxyApiException implements Exception {
   final int status;
   final String message;
   ProxyApiException(this.status, this.message);
+
+  static const _friendly = {
+    'resend_too_soon': 'Please wait a minute before requesting another code.',
+    'sms_send_failed': "Couldn't send the SMS — double-check the number.",
+    'wrong_code': 'Wrong code, try again.',
+    'otp_expired': 'That code expired — request a new one.',
+    'too_many_attempts': 'Too many attempts — request a new code.',
+    'invalid_phone': "That doesn't look like a valid phone number.",
+  };
+
   @override
-  String toString() => 'ProxyApiException($status): $message';
+  String toString() => _friendly[message] ?? 'Error ($status): $message';
 }
 
 /// Client for the SafeChat auth/discovery/calls proxy (Cloudflare Worker).

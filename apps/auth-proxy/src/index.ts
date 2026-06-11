@@ -4,6 +4,7 @@ import { Env, SessionClaims } from "./env";
 import { sha256Hex, signJwt, verifyJwt } from "./crypto";
 import { provisionMatrixUser } from "./matrix";
 import { livekitToken } from "./livekit";
+import { smsSenderFor } from "./sms";
 
 type Variables = { session: SessionClaims };
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -26,12 +27,35 @@ const MAX_OTP_ATTEMPTS = 5;
 
 // ---------- auth ----------
 
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+
 app.post("/auth/request-otp", async (c) => {
   const { phone } = await c.req.json<{ phone?: string }>().catch(() => ({}) as { phone?: string });
   const e164 = phone ? normalizePhone(phone) : null;
   if (!e164) return c.json({ error: "invalid_phone" }, 400);
 
+  // Resend throttle: an unexpired code's send time is expires_at - TTL.
+  const existing = await c.env.DB.prepare(`SELECT expires_at FROM otp_codes WHERE phone_e164 = ?`)
+    .bind(e164)
+    .first<{ expires_at: number }>();
+  if (existing) {
+    const sentAt = existing.expires_at - OTP_TTL_MS;
+    if (Date.now() - sentAt < OTP_RESEND_COOLDOWN_MS) {
+      return c.json({ error: "resend_too_soon", retry_after_seconds: 60 }, 429);
+    }
+  }
+
   const code = String(Math.floor(100000 + Math.random() * 900000));
+
+  // Send BEFORE storing: a failed SMS shouldn't overwrite a still-valid code.
+  let devCode: string | undefined;
+  try {
+    devCode = await smsSenderFor(c.env).send(e164, code);
+  } catch (e) {
+    console.error(`OTP send failed for ${e164}: ${e}`);
+    return c.json({ error: "sms_send_failed" }, 502);
+  }
+
   await c.env.DB.prepare(
     `INSERT INTO otp_codes (phone_e164, code, expires_at, attempts) VALUES (?, ?, ?, 0)
      ON CONFLICT(phone_e164) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at, attempts = 0`,
@@ -39,10 +63,7 @@ app.post("/auth/request-otp", async (c) => {
     .bind(e164, code, Date.now() + OTP_TTL_MS)
     .run();
 
-  // Dev: log + return the code. Prod: send via Twilio and DO NOT return it.
-  console.log(`[OTP] ${e164} -> ${code}`);
-  const dev = c.env.DEV_MODE === "true";
-  return c.json({ ok: true, ...(dev ? { dev_code: code } : {}) });
+  return c.json({ ok: true, ...(devCode ? { dev_code: devCode } : {}) });
 });
 
 app.post("/auth/verify-otp", async (c) => {

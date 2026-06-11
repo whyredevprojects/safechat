@@ -9,6 +9,10 @@ export interface Env {
   LIVEKIT_API_KEY: string;
   LIVEKIT_API_SECRET: string;
   DEV_MODE: string;
+  // Twilio — set via `wrangler secret put` in prod; absent in local dev.
+  TWILIO_ACCOUNT_SID?: string;
+  TWILIO_AUTH_TOKEN?: string;
+  TWILIO_FROM_NUMBER?: string;
 }
 
 export interface SessionClaims {

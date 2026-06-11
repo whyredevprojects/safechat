@@ -14,7 +14,12 @@ LIVEKIT_URL = "ws://localhost:7880"
 LIVEKIT_API_KEY = "devkey"
 LIVEKIT_API_SECRET = "secret"
 # DEV_MODE=true: OTP codes are returned in the API response + logged (no SMS).
-# In prod: set to "false" and wire a Twilio sender in src/otp.ts.
+# DEV_MODE=false: real SMS via Twilio. Set the secrets (NOT vars):
+#   wrangler secret put TWILIO_ACCOUNT_SID
+#   wrangler secret put TWILIO_AUTH_TOKEN
+#   wrangler secret put TWILIO_FROM_NUMBER   # your Twilio number, E.164 (+1...)
+# For local testing with real SMS, put the same three lines in a .dev.vars
+# file (gitignored) next to this wrangler.toml, plus DEV_MODE="false".
 DEV_MODE = "true"
 
 [[d1_databases]]

@@ -35,10 +35,13 @@ operational, same tradeoff Signal/WhatsApp live with:
 - Alert on outliers.
 Do before any real deployment.
 
-## Billing: Stripe + real SMS (Twilio)
+## Billing: Stripe (Twilio SMS is ✅ done)
 
-- `DEV_MODE=true` returns OTP codes in the API response. Prod: wire Twilio in
-  `auth-proxy/src/index.ts` (`request-otp`) and stop returning the code.
+- **Twilio: done** (`auth-proxy/src/sms.ts`) — pluggable `SmsSender`, Twilio
+  Messages API when `DEV_MODE=false` + the three `TWILIO_*` secrets are set,
+  60s resend throttle. Codes are only returned in the response in dev mode.
+  Consider Twilio Verify later if deliverability/intl compliance becomes a
+  problem (it replaces our stored codes entirely).
 - Stripe: see TODO.md for the adapter design (`BillingProvider`). Webhooks
   update `users.stripe_customer` + status; gate `/calls/token` and
   `/discovery/contacts`.

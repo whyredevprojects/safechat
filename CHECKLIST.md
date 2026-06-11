@@ -25,7 +25,7 @@
 
 - ❌ **Subscription gate middleware** — billing seam (`BillingProvider` adapter, `BILLING_DISABLED` locally); designed in TODO.md, not implemented; routes currently auth-only
 - ❌ **Stripe billing** — adapter + webhooks; `stripe_customer` column already in schema
-- ❌ **Twilio SMS OTP** — dev mode returns the code in the response; must be replaced before anyone real
+- 🟡 **Twilio SMS OTP** — integrated (Messages API, server-side, 60s resend throttle, friendly client errors); flip `DEV_MODE=false` + add your Twilio creds (`.dev.vars` locally / `wrangler secret put` in prod). Not yet fired against a real Twilio account
 - ❌ **Discovery rate-limiting** — endpoint is enumerable; auth-gated + 500/req cap only
 - 🟡 **Secure storage** — session token + recovery key in `shared_preferences`; should be platform secure storage
 - 🟡 **Calls on Android** — manifest permissions in place; runtime mic-permission prompt missing (Windows works)
